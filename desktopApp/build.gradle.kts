@@ -34,7 +34,7 @@ compose.desktop {
             description = "Maya for desktop: your Maya, update and control"
             vendor = "Xentoryx Labs"
             modules("java.desktop", "java.prefs", "java.logging", "java.naming", "java.net.http", "jdk.unsupported", "jdk.crypto.ec", "java.management", "java.instrument", "java.scripting", "jdk.jsobject", "jdk.xml.dom", "jdk.unsupported.desktop")
-            windows { menuGroup = "MAYA"; shortcut = true; dirChooser = true; perUserInstall = true; upgradeUuid = "b3a1e0a4-6c53-4f7e-9d0a-6e2b8c1f4a11" }
+            windows { iconFile.set(project.file("icons/maya.ico")); menuGroup = "MAYA"; shortcut = true; dirChooser = true; perUserInstall = true; upgradeUuid = "b3a1e0a4-6c53-4f7e-9d0a-6e2b8c1f4a11" }
         }
     }
 }
