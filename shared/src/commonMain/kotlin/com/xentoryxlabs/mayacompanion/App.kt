@@ -1,5 +1,6 @@
 package com.xentoryxlabs.mayacompanion
 
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,13 +46,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
+/** How much room the window has: a phone-sized strip, a tablet or small window, or a full desktop / browser window. */
+enum class WinSize { Compact, Medium, Expanded }
+val LocalWin = androidx.compose.runtime.compositionLocalOf { WinSize.Expanded }
+
 enum class Screen(val title: String, val icon: ImageVector) {
     Home("Home", Ic.Home), Love("Love", Ic.Heart), Stats("Stats", Ic.Bars), Inbox("Inbox", Ic.Bell), Update("Update", Ic.Download), Settings("Settings", Ic.Gear),
 }
 
 /** Everything the screens show: who is signed in, the Mayas, and the selected one's numbers. */
 /** Something drawn over the whole window: a picture menu, the picture editor, or the full-screen viewer. */
-/** How a picture was placed in the editor: zoom (1 = just covers the frame), shift as a share of the frame, turn in degrees. */
+/** How a picture was placed: zoom (1 = just covers the frame), the point of the picture (0..1 across, 0..1 down) at the middle of the frame, turn in degrees. */
 data class Tf(val zoom: Float, val fx: Float, val fy: Float, val rot: Float)
 
 sealed interface Overlay {
@@ -59,6 +64,12 @@ sealed interface Overlay {
     data class Edit(val deviceId: String, val source: ByteArray, val init: Tf? = null, val isNew: Boolean = false) : Overlay
     data class View(val deviceId: String) : Overlay
     data class EditProfile(val source: ByteArray, val init: Tf? = null) : Overlay
+    data object AddMaya : Overlay
+    data class Wifi(val deviceId: String, val bluetooth: Boolean = false) : Overlay
+    data class Rename(val deviceId: String) : Overlay
+    data class Share(val deviceId: String) : Overlay
+    data class Personalize(val deviceId: String) : Overlay
+    data class Schedule(val deviceId: String) : Overlay
 }
 
 data class Pomo(val total: Int = 25, val remaining: Int = 1500, val running: Boolean = false, val breakMode: Boolean = false, val focusTotal: Int = 25)
@@ -66,6 +77,9 @@ data class Pomo(val total: Int = 25, val remaining: Int = 1500, val running: Boo
 class Model(val api: MayaApi, val flasher: MayaFlasher?) {
     var signedIn by mutableStateOf(api.signedIn)
     var screen by mutableStateOf(Screen.Home)
+    /** True in the browser version. */
+    var web = false
+    val setup = SetupFlow(this)
     var devices by mutableStateOf<List<DeviceDto>>(emptyList())
     var selectedId by mutableStateOf<String?>(null)
     val photos = Photos()
@@ -110,6 +124,17 @@ class Model(val api: MayaApi, val flasher: MayaFlasher?) {
         profileBusy = false
     }
     var overlay by mutableStateOf<Overlay?>(null)
+
+    /** Words under the "Add a Maya" dialog's check button. */
+    var addNote by mutableStateOf<String?>(null)
+    suspend fun checkForNewMaya() {
+        val before = devices.map { it.id }.toSet()
+        addNote = "Looking…"
+        load()
+        val fresh = devices.filter { it.id !in before }
+        addNote = if (fresh.isNotEmpty()) "Found ${fresh.joinToString { it.name.ifBlank { "a new Maya" } }}. It is on your list now." else "No new Maya yet. Finish the setup on your phone, then check again."
+        if (fresh.isNotEmpty()) { selectedId = fresh.first().id; overlay = null }
+    }
 
     /** The camera button: a menu when the Maya already has a picture, else straight to choosing one. */
     suspend fun cameraButton(id: String) {
@@ -303,36 +328,76 @@ class Model(val api: MayaApi, val flasher: MayaFlasher?) {
 @Composable
 fun CompanionApp(web: Boolean) {
     UiTheme {
-        val model = remember { Model(MayaApi(SessionStore()), platformFlasher()).also { Theming.mode = it.api.pref("theme") ?: "system" } }
+        val model = remember { Model(MayaApi(SessionStore()), platformFlasher()).also { it.web = web; Theming.mode = it.api.pref("theme") ?: "system" } }
         val scope = rememberCoroutineScope()
         LaunchedEffect(model.signedIn) { if (model.signedIn) model.load() }
         LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1000); model.tick() } }
         LaunchedEffect(model.selectedId) { if (model.signedIn) model.loadStats() }
         androidx.compose.runtime.CompositionLocalProvider(LocalPhotos provides model.photos) {
         Landscape(Modifier.fillMaxSize()) {
-            if (!model.signedIn) LoginScreen(model, web, onDone = { model.signedIn = true })
-            else if (web) WebShell(model) else DesktopShell(model)
-            model.overlay?.let { PhotoOverlays(model, it) }
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val win = when { maxWidth < 600.dp -> WinSize.Compact; maxWidth < 1000.dp -> WinSize.Medium; else -> WinSize.Expanded }
+                androidx.compose.runtime.CompositionLocalProvider(LocalWin provides win) {
+                    if (model.signedIn) ScheduleRunner(model)
+                    if (!model.signedIn) LoginScreen(model, web, onDone = { model.signedIn = true })
+                    else when {
+                        win == WinSize.Compact -> CompactShell(model, web)
+                        win == WinSize.Medium -> DesktopShell(model, rail = true)
+                        web -> WebShell(model)
+                        else -> DesktopShell(model, rail = false)
+                    }
+                    model.overlay?.let { PhotoOverlays(model, it) }
+                }
+            }
         }
         }
     }
 }
 
 @Composable
-private fun DesktopShell(model: Model) {
-    Row(Modifier.fillMaxSize().padding(14.dp).clip(RoundedCornerShape(36.dp)).background(Pal.Panel)) {
-        Column(Modifier.width(232.dp).fillMaxHeight().padding(horizontal = 14.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(Modifier.padding(start = 10.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { Logo(); T("MAYA", 24.sp, FontWeight.Bold) }
-            Screen.entries.forEach { s -> if (s != Screen.Settings) NavItem(s, model.screen == s) { model.screen = s } }
+private fun DesktopShell(model: Model, rail: Boolean) {
+    val pad = if (rail) 8.dp else 14.dp
+    Row(Modifier.fillMaxSize().padding(pad).clip(RoundedCornerShape(if (rail) 28.dp else 36.dp)).background(Pal.Panel)) {
+        Column(Modifier.width(if (rail) 72.dp else 232.dp).fillMaxHeight().padding(horizontal = if (rail) 10.dp else 14.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = if (rail) Alignment.CenterHorizontally else Alignment.Start) {
+            Row(Modifier.padding(start = if (rail) 0.dp else 10.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { Logo(if (rail) 34 else 38); if (!rail) T("MAYA", 24.sp, FontWeight.Bold) }
+            Screen.entries.forEach { s -> if (s != Screen.Settings) NavItem(s, model.screen == s, rail) { model.screen = s } }
             Spacer(Modifier.weight(1f))
-            NavItem(Screen.Settings, model.screen == Screen.Settings) { model.screen = Screen.Settings }
-            Row(Modifier.fillMaxWidth().clip(CircleShape).clickable { model.signOut() }.padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) { Icon(Ic.Out, 18.dp, Pal.Bad); T("Sign out", 14.sp, FontWeight.SemiBold, Pal.Bad) }
-            Row(Modifier.fillMaxWidth().clip(CircleShape).background(Pal.Card).padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                UserAvatar(model, 36.dp)
-                Column { T(model.userName.ifBlank { "You" }, 13.5.sp, FontWeight.Bold, maxLines = 1); T(model.api.userEmail, 11.5.sp, color = Pal.Dim, maxLines = 1) }
+            NavItem(Screen.Settings, model.screen == Screen.Settings, rail) { model.screen = Screen.Settings }
+            if (rail) {
+                Box(Modifier.size(48.dp).clip(CircleShape).clickable { model.signOut() }, contentAlignment = Alignment.Center) { Icon(Ic.Out, 20.dp, Pal.Bad) }
+                UserAvatar(model, 40.dp)
+            } else {
+                Row(Modifier.fillMaxWidth().clip(CircleShape).clickable { model.signOut() }.padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) { Icon(Ic.Out, 18.dp, Pal.Bad); T("Sign out", 14.sp, FontWeight.SemiBold, Pal.Bad) }
+                Row(Modifier.fillMaxWidth().clip(CircleShape).background(Pal.Card).padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    UserAvatar(model, 36.dp)
+                    Column { T(model.userName.ifBlank { "You" }, 13.5.sp, FontWeight.Bold, maxLines = 1); T(model.api.userEmail, 11.5.sp, color = Pal.Dim, maxLines = 1) }
+                }
             }
         }
         Box(Modifier.weight(1f).fillMaxHeight()) { Content(model, web = false) }
+    }
+}
+
+/** A narrow window or a phone browser: a slim top bar, the page, and the pages as tabs along the bottom. */
+@Composable
+private fun CompactShell(model: Model, web: Boolean) {
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Logo(32); T("MAYA", 20.sp, FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            UserAvatar(model, 34.dp)
+            Box(Modifier.size(40.dp).clip(CircleShape).clickable { model.signOut() }, contentAlignment = Alignment.Center) { Icon(Ic.Out, 19.dp, Pal.Bad) }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) { Content(model, web) }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp).clip(RoundedCornerShape(26.dp)).background(Pal.Panel).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Screen.entries.filter { web.not() || it != Screen.Update }.forEach { s ->
+                val on = model.screen == s
+                Column(
+                    Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).background(if (on) Pal.Ink else Color.Transparent).clickable { model.screen = s }.padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) { Icon(s.icon, 20.dp, if (on) Pal.OnInk else Pal.Dim); T(s.title, 10.5.sp, FontWeight.SemiBold, if (on) Pal.OnInk else Pal.Dim, maxLines = 1) }
+            }
+        }
     }
 }
 
@@ -368,7 +433,11 @@ fun UserAvatar(model: Model, size: androidx.compose.ui.unit.Dp) {
 private fun Logo(size: Int = 38) { MayaLogo(size.dp) }
 
 @Composable
-private fun NavItem(s: Screen, on: Boolean, onClick: () -> Unit) {
+private fun NavItem(s: Screen, on: Boolean, rail: Boolean = false, onClick: () -> Unit) {
+    if (rail) {
+        Box(Modifier.size(48.dp).clip(CircleShape).background(if (on) Pal.Ink else Color.Transparent).clickable(onClick = onClick), contentAlignment = Alignment.Center) { Icon(s.icon, 20.dp, if (on) Pal.OnInk else Pal.Dim) }
+        return
+    }
     Row(
         Modifier.fillMaxWidth().clip(CircleShape).background(if (on) Pal.Ink else Color.Transparent).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -389,15 +458,19 @@ private fun Content(model: Model, web: Boolean) {
     val scope = rememberCoroutineScope()
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth > 820.dp
-        Column(Modifier.fillMaxSize().let { if (model.screen == Screen.Love) it else it.verticalScroll(rememberScrollState()) }.padding(horizontal = 30.dp, vertical = 26.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        val win = LocalWin.current
+        val hPad = when (win) { WinSize.Compact -> 14.dp; WinSize.Medium -> 22.dp; else -> 30.dp }
+        val vPad = when (win) { WinSize.Compact -> 12.dp; WinSize.Medium -> 20.dp; else -> 26.dp }
+        Column(Modifier.fillMaxSize().let { if (model.screen == Screen.Love) it else it.verticalScroll(rememberScrollState()) }.padding(horizontal = hPad, vertical = vPad), verticalArrangement = Arrangement.spacedBy(if (win == WinSize.Compact) 14.dp else 18.dp)) {
             val title = if (model.screen == Screen.Home && web) "Good morning, ${model.userName.substringBefore(' ')}" else model.screen.title
             val sel = model.selected
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(Modifier.weight(1f)) {
-                    T(title, 40.sp, FontWeight.Bold, spacing = (-1.2).sp)
-                    T(subtitle(model), 14.sp, color = Pal.Dim)
+                    T(title, when (win) { WinSize.Compact -> 28.sp; WinSize.Medium -> 34.sp; else -> 40.sp }, FontWeight.Bold, spacing = (-1.2).sp, maxLines = 2)
+                    T(subtitle(model), if (win == WinSize.Compact) 12.5.sp else 14.sp, color = Pal.Dim)
                 }
-                Btn("Refresh", { scope.launch { model.load() } }, dark = false, icon = Ic.Refresh)
+                if (win == WinSize.Compact) Box(Modifier.size(42.dp).clip(CircleShape).background(Pal.Card).clickable { scope.launch { model.load() } }, contentAlignment = Alignment.Center) { Icon(Ic.Refresh, 18.dp) }
+                else Btn("Refresh", { scope.launch { model.load() } }, dark = false, icon = Ic.Refresh)
             }
             if (model.devices.isEmpty() && model.loading && model.screen != Screen.Settings) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { repeat(3) { Skel(Modifier.size(width = 150.dp, height = 48.dp), 24.dp) } }
@@ -405,9 +478,10 @@ private fun Content(model: Model, web: Boolean) {
             if (model.devices.isNotEmpty() && model.screen != Screen.Settings) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     model.devices.forEach { d -> MayaPill(d, d.id == sel?.id) { model.select(d) } }
-                    AddPill()
+                    AddPill { model.overlay = Overlay.AddMaya }
                 }
             }
+            if (model.devices.isEmpty() && !model.loading && model.screen != Screen.Settings && model.screen != Screen.Update) AddPill("Add a Maya") { model.overlay = Overlay.AddMaya }
             model.error?.let { T(it, 13.sp, color = Pal.Bad) }
             when (model.screen) {
                 Screen.Home -> HomeScreen(model, wide)
@@ -442,6 +516,8 @@ private fun LoginScreen(model: Model, web: Boolean, onDone: () -> Unit) {
     var pass by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
+    var mode by remember { mutableStateOf("login") }
+    var notice by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     fun submit() {
         if (busy || email.isBlank() || pass.isBlank()) return
@@ -451,23 +527,37 @@ private fun LoginScreen(model: Model, web: Boolean, onDone: () -> Unit) {
             busy = false
         }
     }
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Row(Modifier.widthIn(max = 940.dp).fillMaxWidth().padding(24.dp).height(540.dp).clip(RoundedCornerShape(36.dp)).background(Pal.Card)) {
-            Box(Modifier.weight(1f).fillMaxHeight().background(Brush.linearGradient(listOf(Pal.Ink, Color(0xFF2A2D31)))).padding(44.dp)) {
+    val compact = LocalWin.current == WinSize.Compact
+    Box(Modifier.fillMaxSize().let { if (compact) it.verticalScroll(rememberScrollState()) else it }, contentAlignment = Alignment.Center) {
+        val form: @Composable (Modifier, Dp) -> Unit = { mod, pad ->
+            Column(mod.padding(pad), verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)) {
+                if (compact) Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { Logo(); T("MAYA", 26.sp, FontWeight.Bold) }
+                if (mode != "login") AuthExtra(model, mode, email, { m, n, e -> mode = m; notice = n; err = null; if (e.isNotBlank()) email = e }, onDone)
+                else {
+                    T("Sign in", 32.sp, FontWeight.Bold, spacing = (-.8).sp)
+                    notice?.let { T(it, 13.sp, color = Pal.Dim) }
+                    Field("Email", email, { email = it })
+                    Field("Password", pass, { pass = it }, password = true, onEnter = ::submit)
+                    err?.let { T(it, 13.sp, color = Pal.Bad) }
+                    Btn(if (busy) "Signing in…" else "Sign in", ::submit, Modifier.fillMaxWidth(), enabled = !busy && email.isNotBlank() && pass.isNotBlank())
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        T("Forgot password?", 13.sp, FontWeight.SemiBold, Pal.Dim, Modifier.clickable { mode = "forgot"; notice = null; err = null })
+                        T("Create account", 13.sp, FontWeight.SemiBold, Pal.Ink, Modifier.clickable { mode = "register"; notice = null; err = null })
+                    }
+                    T("A new Maya is added after you sign in: with Bluetooth from the phone app, or from Chrome or Edge here.", 12.sp, color = Pal.Dim, lineHeight = 17.sp)
+                }
+            }
+        }
+        if (compact) form(Modifier.fillMaxWidth().padding(16.dp).clip(RoundedCornerShape(30.dp)).background(Pal.Card), 24.dp)
+        else Row(Modifier.widthIn(max = 940.dp).fillMaxWidth().padding(24.dp).height(540.dp).clip(RoundedCornerShape(36.dp)).background(Pal.Card)) {
+            Box(Modifier.weight(1f).fillMaxHeight().background(Brush.linearGradient(listOf(Color(0xFF0E0F10), Color(0xFF2A2D31)))).padding(44.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { Logo(); T("MAYA", 26.sp, FontWeight.Bold, Color.White) }
                 Column(Modifier.align(Alignment.CenterStart), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     T(if (web) "Your Maya, from any browser." else "Your Maya, on your computer.", 38.sp, FontWeight.Bold, Color.White, spacing = (-1.2).sp, lineHeight = 42.sp)
                     T("Sign in with the same account as your phone app.", 14.sp, color = Color.White.copy(alpha = .7f))
                 }
             }
-            Column(Modifier.weight(1f).fillMaxHeight().padding(44.dp), verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)) {
-                T("Sign in", 32.sp, FontWeight.Bold, spacing = (-.8).sp)
-                Field("Email", email, { email = it })
-                Field("Password", pass, { pass = it }, password = true, onEnter = ::submit)
-                err?.let { T(it, 13.sp, color = Pal.Bad) }
-                Btn(if (busy) "Signing in…" else "Sign in", ::submit, Modifier.fillMaxWidth(), enabled = !busy && email.isNotBlank() && pass.isNotBlank())
-                T("A new Maya is set up the first time from the phone app (Bluetooth). After that everything works here.", 12.sp, color = Pal.Dim, lineHeight = 17.sp)
-            }
+            form(Modifier.weight(1f).fillMaxHeight(), 44.dp)
         }
     }
 }

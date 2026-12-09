@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.decodeToImageBitmap
 import kotlin.math.max
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.draw.clipToBounds
 import kotlin.math.roundToInt
 import androidx.compose.runtime.LaunchedEffect
@@ -61,6 +62,12 @@ fun PhotoOverlays(model: Model, o: Overlay) {
             }
             is Overlay.Edit -> PhotoEditor(o.source, aspect = model.photos.bannerAspect.coerceIn(1f, 4f), outW = 1600, onCancel = { model.overlay = null }, initial = o.init, onSave = { _, tf -> scope.launch { model.saveEditedDevicePhoto(o.deviceId, o.source, tf, o.isNew) } })
             is Overlay.EditProfile -> PhotoEditor(o.source, aspect = 1f, circle = true, outW = 800, onCancel = { model.overlay = null }, initial = o.init, onSave = { jpeg, tf -> scope.launch { model.saveEditedProfilePhoto(jpeg, o.source, tf) } })
+            Overlay.AddMaya -> SetupCard(model, scope, null)
+            is Overlay.Wifi -> WifiCard(model, scope, o.deviceId, o.bluetooth)
+            is Overlay.Rename -> RenameCard(model, scope, o.deviceId)
+            is Overlay.Share -> ShareCard(model, scope, o.deviceId)
+            is Overlay.Personalize -> PersonalizeCard(model, o.deviceId)
+            is Overlay.Schedule -> ScheduleCard(model, o.deviceId)
             is Overlay.View -> PhotoViewer(model.photos.of("dev:${o.deviceId}"), onClose = { model.overlay = null })
         }
     }
@@ -76,8 +83,8 @@ fun PhotoEditor(source: ByteArray, aspect: Float, onCancel: () -> Unit, onSave: 
     if (bmp == null) { Column(Modifier.clip(RoundedCornerShape(30.dp)).background(Pal.Card).padding(24.dp)) { T("This picture can't be opened.", 14.sp); Btn("Close", onCancel, dark = false) }; return }
     var zoom by remember { mutableStateOf(initial?.zoom ?: 1f) }
     var rot by remember { mutableStateOf(initial?.rot ?: 0f) }
-    var fx by remember { mutableStateOf(initial?.fx ?: 0f) }
-    var fy by remember { mutableStateOf(initial?.fy ?: 0f) }
+    var fx by remember { mutableStateOf(initial?.fx ?: .5f) }
+    var fy by remember { mutableStateOf(initial?.fy ?: .5f) }
     var busy by remember { mutableStateOf(false) }
     // The picture may be moved only as far as it still covers the whole frame, so no empty strip is ever saved.
     val turned = (((rot / 90f).roundToInt() % 2) + 2) % 2 == 1
@@ -86,12 +93,10 @@ fun PhotoEditor(source: ByteArray, aspect: Float, onCancel: () -> Unit, onSave: 
     fun settle() {
         zoom = zoom.coerceIn(1f, 8f)
         val cover = max(aspect / iw, 1f / ih) * zoom
-        val mx = ((iw * cover - aspect) / 2f / aspect).coerceAtLeast(0f)
-        val my = ((ih * cover - 1f) / 2f).coerceAtLeast(0f)
-        fx = fx.coerceIn(-mx, mx); fy = fy.coerceIn(-my, my)
+        fx = clampFocus(fx, aspect / (cover * iw)); fy = clampFocus(fy, 1f / (cover * ih))
     }
     LaunchedEffect(Unit) { settle() }
-    fun reset() { zoom = 1f; rot = 0f; fx = 0f; fy = 0f }
+    fun reset() { zoom = 1f; rot = 0f; fx = .5f; fy = .5f }
 
     Column(Modifier.widthIn(max = 760.dp).fillMaxWidth(.92f).clip(RoundedCornerShape(30.dp)).background(Pal.Card).padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Column {
@@ -101,27 +106,22 @@ fun PhotoEditor(source: ByteArray, aspect: Float, onCancel: () -> Unit, onSave: 
         Box(
             (if (circle) Modifier.widthIn(max = 360.dp).fillMaxWidth().aspectRatio(aspect).clip(CircleShape) else Modifier.fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(22.dp))).background(Color(0xFF111111))
                 .panZoom(turned) { d, size, z ->
-                    if (d != Offset.Zero) { fx += d.x / size.width; fy += d.y / size.height }
+                    if (d != Offset.Zero) {
+                        // dragging the picture right moves the middle of the frame left in the picture
+                        val cover = max(aspect / iw, 1f / ih) * zoom
+                        fx -= d.x / size.width * (aspect / (cover * iw)); fy -= d.y / size.height * (1f / (cover * ih))
+                    }
                     if (z != 1f) zoom = zoom * z
                     settle()
                 },
         ) {
-            Canvas(Modifier.fillMaxSize()) {
-                val w = size.width; val h = size.height
-                val bw = bmp.width.toFloat(); val bh = bmp.height.toFloat()
-                val s = max(w / iw, h / ih) * zoom
-                withTransform({
-                    translate(w / 2f + fx * w, h / 2f + fy * h)
-                    rotate(rot, Offset.Zero)
-                    scale(s, s, Offset.Zero)
-                }) { drawImage(bmp, topLeft = Offset(-bw / 2f, -bh / 2f)) }
-            }
+            Canvas(Modifier.fillMaxSize().clipToBounds()) { drawPlaced(bmp, zoom, fx, fy, rot) }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Chip("−", onClick = { zoom /= 1.15f; settle() })
             Chip("+", onClick = { zoom *= 1.15f; settle() })
-            Chip("↺ Turn left", onClick = { rot -= 90f; fx = 0f; fy = 0f; settle() })
-            Chip("↻ Turn right", onClick = { rot += 90f; fx = 0f; fy = 0f; settle() })
+            Chip("↺ Turn left", onClick = { rot -= 90f; fx = .5f; fy = .5f; settle() })
+            Chip("↻ Turn right", onClick = { rot += 90f; fx = .5f; fy = .5f; settle() })
             Chip("Reset", onClick = ::reset)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -175,20 +175,30 @@ private fun Modifier.panZoom(key: Any?, onChange: (Offset, androidx.compose.ui.u
     }
 }
 
+/**
+ * Where the middle of the frame sits in the picture: [c] is 0..1 across the picture, [vis] how much of the picture the frame shows.
+ * Kept inside so the frame is always covered. Because it is a place in the PICTURE, the same choice looks right in any frame shape.
+ */
+fun clampFocus(c: Float, vis: Float): Float = if (vis >= 1f) .5f else c.coerceIn(vis / 2f, 1f - vis / 2f)
+
+/** Draws [image] filling the frame, centred on the point (u, v) of the picture, [zoom] times bigger than just covering, turned by [rot]. */
+fun DrawScope.drawPlaced(image: androidx.compose.ui.graphics.ImageBitmap, zoom: Float, u: Float, v: Float, rot: Float) {
+    val turned = (((rot / 90f).roundToInt() % 2) + 2) % 2 == 1
+    val bw = image.width.toFloat(); val bh = image.height.toFloat()
+    val iw = if (turned) bh else bw; val ih = if (turned) bw else bh
+    val s = max(size.width / iw, size.height / ih) * zoom
+    val cu = clampFocus(u, size.width / (s * iw)); val cv = clampFocus(v, size.height / (s * ih))
+    withTransform({
+        translate(size.width / 2f, size.height / 2f)
+        scale(s, s, Offset.Zero)
+        translate(-(cu - .5f) * iw, -(cv - .5f) * ih)
+        rotate(rot, Offset.Zero)
+    }) { drawImage(image, topLeft = Offset(-bw / 2f, -bh / 2f)) }
+}
+
 /** Draws a picture inside its frame the way the editor showed it: [tf] null = the picture just covering the frame, centred. */
 @Composable
 fun PositionedPhoto(image: androidx.compose.ui.graphics.ImageBitmap, tf: Tf?, modifier: Modifier = Modifier) {
-    Canvas(modifier.androidx_clip()) {
-        val zoom = tf?.zoom ?: 1f; val rot = tf?.rot ?: 0f
-        val turned = (((rot / 90f).roundToInt() % 2) + 2) % 2 == 1
-        val bw = image.width.toFloat(); val bh = image.height.toFloat()
-        val iw = if (turned) bh else bw; val ih = if (turned) bw else bh
-        val s = max(size.width / iw, size.height / ih) * zoom
-        withTransform({
-            translate(size.width / 2f + (tf?.fx ?: 0f) * size.width, size.height / 2f + (tf?.fy ?: 0f) * size.height)
-            rotate(rot, Offset.Zero)
-            scale(s, s, Offset.Zero)
-        }) { drawImage(image, topLeft = Offset(-bw / 2f, -bh / 2f)) }
-    }
+    Canvas(modifier.clipToBounds()) { drawPlaced(image, tf?.zoom ?: 1f, tf?.fx ?: .5f, tf?.fy ?: .5f, tf?.rot ?: 0f) }
 }
-private fun Modifier.androidx_clip(): Modifier = this.clipToBounds()
+

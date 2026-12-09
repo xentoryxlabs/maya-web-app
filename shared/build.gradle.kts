@@ -34,5 +34,6 @@ kotlin {
             implementation(libs.ktor.clientJs)
         }
         commonTest.dependencies { implementation(libs.kotlin.test) }
+        jvmTest.dependencies { implementation(compose.desktop.currentOs) }
     }
 }

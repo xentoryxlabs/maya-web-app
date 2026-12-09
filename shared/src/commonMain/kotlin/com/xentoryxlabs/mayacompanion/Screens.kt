@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -246,7 +247,7 @@ fun HomeScreen(model: Model, wide: Boolean) {
 
     val scope = rememberCoroutineScope()
     val bannerB: @Composable () -> Unit = {
-        Banner(d, today, moodName(d.liveStatus?.mood), 240.dp, next, onPhoto = if (canPickImage) ({ scope.launch { model.cameraButton(d.id) } }) else null)
+        Banner(d, today, moodName(d.liveStatus?.mood), if (LocalWin.current == WinSize.Compact) 200.dp else 240.dp, next, onPhoto = if (canPickImage) ({ scope.launch { model.cameraButton(d.id) } }) else null, onRename = { model.overlay = Overlay.Rename(d.id) })
     }
     val gaugeB: @Composable () -> Unit = {
             Card(Modifier.fillMaxWidth(), Color(0xFF0E0F10)) {
@@ -261,11 +262,18 @@ fun HomeScreen(model: Model, wide: Boolean) {
         val e = editionOf(d.edition)
         val rssi = d.liveStatus?.rssi
         val wifi = when { !d.isOnline || rssi == null -> "Offline"; rssi >= -60 -> "Strong"; rssi >= -75 -> "Good"; else -> "Weak" }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            InfoTile(Modifier.weight(1f), "Wi-Fi", wifi, if (d.isOnline && rssi != null) "$rssi dBm" else "not connected", Pal.Sky)
-            InfoTile(Modifier.weight(1f), "Firmware", d.fwVersion.ifBlank { "1.0.0" }, "see Update", Pal.Mint)
-            InfoTile(Modifier.weight(1f), "Edition", e.word.lowercase().replaceFirstChar { it.uppercase() }, "Maya " + (d.name.ifBlank { "" }), Pal.Butter)
-            InfoTile(Modifier.weight(1f), "Place", d.locationCity?.takeIf { it.isNotBlank() } ?: "Not set", wx?.temp?.let { "${it.toInt()}°C" } ?: "no weather yet", Pal.Lilac)
+        val tiles: List<@Composable (Modifier) -> Unit> = listOf(
+            { m -> InfoTile(m, "Wi-Fi", wifi, if (d.isOnline && rssi != null) "$rssi dBm" else "not connected", Pal.Sky, onEdit = { model.overlay = Overlay.Wifi(d.id) }) },
+            { m -> InfoTile(m, "Firmware", d.fwVersion.ifBlank { "1.0.0" }, "see Update", Pal.Mint) },
+            { m -> InfoTile(m, "Edition", e.word.lowercase().replaceFirstChar { it.uppercase() }, "Maya " + (d.name.ifBlank { "" }), Pal.Butter) },
+            { m -> InfoTile(m, "Place", d.locationCity?.takeIf { it.isNotBlank() } ?: "Not set", wx?.temp?.let { "${it.toInt()}°C" } ?: "no weather yet", Pal.Lilac) },
+        )
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // four across when there is room, else two by two
+            val perRow = if (maxWidth < 560.dp) 2 else 4
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                tiles.chunked(perRow).forEach { row -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) { row.forEach { t -> t(Modifier.weight(1f)) } } }
+            }
         }
     }
     val screenB: @Composable () -> Unit = {
@@ -317,11 +325,16 @@ fun HomeScreen(model: Model, wide: Boolean) {
 }
 
 @Composable
-private fun InfoTile(modifier: Modifier, label: String, value: String, sub: String, color: Color) {
-    Column(modifier.clip(RoundedCornerShape(26.dp)).background(color).padding(18.dp)) {
-        T(label, 12.sp, FontWeight.SemiBold, Pal.Dim)
-        T(value, 20.sp, FontWeight.Bold, modifier = Modifier.padding(top = 6.dp), maxLines = 1)
-        T(sub, 11.5.sp, color = Pal.Dim, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
+private fun InfoTile(modifier: Modifier, label: String, value: String, sub: String, color: Color, onEdit: (() -> Unit)? = null) {
+    Box(modifier.clip(RoundedCornerShape(26.dp)).background(color)) {
+        Column(Modifier.padding(18.dp)) {
+            T(label, 12.sp, FontWeight.SemiBold, Pal.Dim)
+            T(value, 20.sp, FontWeight.Bold, modifier = Modifier.padding(top = 6.dp), maxLines = 1)
+            T(sub, 11.5.sp, color = Pal.Dim, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
+        }
+        if (onEdit != null) Box(Modifier.align(Alignment.TopEnd).padding(10.dp).size(32.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color.White.copy(alpha = .7f)).clickable(onClick = onEdit), contentAlignment = Alignment.Center) {
+            Icon(Ic.Edit, 16.dp)
+        }
     }
 }
 
@@ -343,11 +356,7 @@ fun StatsScreen(model: Model, wide: Boolean) {
         Cols(wide, 1f, 1f, 1f, content = List(3) { { Skel(Modifier.fillMaxWidth().height(110.dp), 30.dp) } })
         return
     }
-    Card(Modifier.fillMaxWidth(), Color(0xFF0E0F10)) {
-        T("Activity", 16.sp, FontWeight.Bold, Color.White)
-        T("the last 20 weeks", 12.5.sp, color = Color.White.copy(alpha = .6f), modifier = Modifier.padding(bottom = 16.dp))
-        Heat(st?.dayMinutes ?: emptyMap())
-    }
+    FocusCalendar(model.selected?.name.orEmpty(), st, DAILY_GOAL)
     Cols(wide, 1f, 1f, 1f, content = listOf(
         { Tile("This week", mins(st?.weekMinutes?.sum() ?: 0), Pal.Mint) },
         { Tile("Last week", mins(st?.lastWeekMinutes ?: 0), Pal.Sky) },
@@ -428,6 +437,7 @@ fun SettingsScreen(model: Model, web: Boolean, wide: Boolean = true) {
                 Box { Btn("Change password", { scope.launch { if (model.changePassword(cur, new)) { cur = ""; new = "" } } }, enabled = !model.profileBusy && cur.isNotBlank() && new.isNotBlank()) }
             }
         }
+        if (!model.userVerified) VerifyEmailCard(model)
     }
     val right: @Composable () -> Unit = {
         Card(Modifier.fillMaxWidth()) {
@@ -436,13 +446,22 @@ fun SettingsScreen(model: Model, web: Boolean, wide: Boolean = true) {
             Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (model.devices.isEmpty()) T("No Maya on this account yet.", 13.sp, color = Pal.Dim)
                 model.devices.forEach { d ->
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Pal.Sunk).padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        DeviceAvatar(d, 48.dp)
-                        Column(Modifier.weight(1f)) {
-                            T(d.name.ifBlank { "Maya" }, 14.5.sp, FontWeight.Bold, maxLines = 1)
-                            T(editionOf(d.edition).word.lowercase().replaceFirstChar { it.uppercase() } + " · " + (if (d.isOnline) "online" else "offline"), 12.sp, color = Pal.Dim)
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Pal.Sunk).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            DeviceAvatar(d, 48.dp)
+                            Column(Modifier.weight(1f)) {
+                                T(d.name.ifBlank { "Maya" }, 14.5.sp, FontWeight.Bold, maxLines = 1)
+                                T(editionOf(d.edition).word.lowercase().replaceFirstChar { it.uppercase() } + " · " + (if (d.isOnline) "online" else "offline"), 12.sp, color = Pal.Dim)
+                            }
                         }
-                        if (canPickImage) Chip(if (LocalPhotos.current.of("dev:${d.id}") == null) "Add picture" else "Change", on = true, onClick = { scope.launch { model.pickDevicePhoto(d.id) } })
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Chip("Rename", onClick = { model.overlay = Overlay.Rename(d.id) })
+                            Chip("Wi-Fi", onClick = { model.overlay = Overlay.Wifi(d.id) })
+                            Chip("Schedule", onClick = { model.overlay = Overlay.Schedule(d.id) })
+                            if (d.permissionLevel == null || d.permissionLevel == "OWNER") Chip("Personalize", onClick = { model.overlay = Overlay.Personalize(d.id) })
+                            if (d.permissionLevel == null || d.permissionLevel == "OWNER") Chip("Share", onClick = { model.overlay = Overlay.Share(d.id) })
+                            if (canPickImage) Chip(if (LocalPhotos.current.of("dev:${d.id}") == null) "Add picture" else "Change picture", on = true, onClick = { scope.launch { model.pickDevicePhoto(d.id) } })
+                        }
                     }
                 }
             }
@@ -465,6 +484,7 @@ fun SettingsScreen(model: Model, web: Boolean, wide: Boolean = true) {
                 Btn("Sign out", { model.signOut() }, dark = false, icon = Ic.Out)
             }
         }
+        DeleteAccountCard(model)
     }
     if (wide) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) { left() }

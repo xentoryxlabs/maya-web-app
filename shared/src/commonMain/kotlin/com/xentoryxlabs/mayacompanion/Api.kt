@@ -82,6 +82,13 @@ data class FocusStatsDto(
 @Serializable data class JoinRequest(val code: String)
 @Serializable data class TouchDto(val together: Boolean = false, val streak: Int = 0)
 @Serializable data class NoteRequest(val text: String)
+@Serializable data class NameReq(val name: String)
+@Serializable data class WifiReq(val ssid: String, val password: String)
+@Serializable data class WifiResp(val requestId: String)
+@Serializable data class WifiStateDto(val state: String)
+@Serializable data class BleApprovalReq(val devicePub: String, val phonePub: String, val nonce: String, val reveal: String, val robotProof: String)
+@Serializable data class OwnerProofDto(val ownerProof: String)
+@Serializable data class ClaimReq(val deviceId: String, val claimSessionToken: String, val customName: String, val pairing: String)
 /** No defaults on purpose: both fields are always sent, so a null clears that date. */
 @Serializable data class BondPatchRequest(val anniversary: String?, val meetupAt: String?)
 
@@ -89,6 +96,23 @@ data class FocusStatsDto(
 @Serializable data class PhotoVersionDto(val photoVersion: String)
 @Serializable data class NameRequest(val fullName: String)
 @Serializable data class PasswordRequest(val currentPassword: String, val newPassword: String)
+@Serializable data class RegisterReq(val email: String, val password: String, val fullName: String)
+@Serializable data class EmailReq(val email: String)
+@Serializable data class ResetReq(val email: String, val code: String, val newPassword: String)
+@Serializable data class CodeReq(val code: String)
+@Serializable data class PasswordOnlyReq(val password: String)
+@Serializable data class AlreadyDto(val alreadyVerified: Boolean = false)
+@Serializable data class OwnerCardDto(val id: String, val category: String, val text: String = "", val imageData: String = "", val isMine: Boolean = false, val canEdit: Boolean = false, val onDevice: Boolean = false)
+@Serializable data class PersonalizationDto(
+    val deviceId: String = "", val robotName: String = "MAYA", val defaultMood: String? = null, val permissionLevel: String = "MEMBER",
+    val maxCardsPerCategory: Int = 6, val maxTextLength: Int = 160, val cards: List<OwnerCardDto> = emptyList(),
+)
+@Serializable data class CardReq(val category: String, val text: String, val imageData: String)
+@Serializable data class MoodReq(val mood: String)
+@Serializable data class MoodResp(val defaultMood: String = "", val delivered: Boolean = false)
+@Serializable data class SyncReq(val category: String)
+@Serializable data class SyncResp(val sent: Int = 0, val categories: Int = 0)
+@Serializable data class ShareDto(val userId: String, val email: String = "", val fullName: String = "", val permissionLevel: String = "MEMBER", val grantedAt: String = "")
 
 sealed interface Outcome<out T> {
     data class Ok<T>(val value: T) : Outcome<T>
@@ -218,6 +242,107 @@ class MayaApi(private val store: SessionStore, private val base: String = API_UR
     suspend fun bondSendNote(id: String, text: String) = call<NoteDto>(io.ktor.http.HttpMethod.Post, "/devices/$id/bond/notes", json.encodeToString(NoteRequest.serializer(), NoteRequest(text)))
     suspend fun bondDates(id: String, anniversary: String?, meetupAt: String?) =
         call<BondDto>(io.ktor.http.HttpMethod.Patch, "/devices/$id/bond", json.encodeToString(BondPatchRequest.serializer(), BondPatchRequest(anniversary, meetupAt)))
+
+    suspend fun rename(id: String, name: String) = call<DeviceDto>(io.ktor.http.HttpMethod.Patch, "/devices/$id/name", json.encodeToString(NameReq.serializer(), NameReq(name)))
+
+    // ── Wi-Fi and adding a Maya ──
+    suspend fun sendWifi(id: String, ssid: String, password: String) = call<WifiResp>(io.ktor.http.HttpMethod.Post, "/devices/$id/wifi", json.encodeToString(WifiReq.serializer(), WifiReq(ssid, password)))
+    suspend fun wifiState(id: String, requestId: String) = call<WifiStateDto>(io.ktor.http.HttpMethod.Get, "/devices/$id/wifi/$requestId")
+    suspend fun bleApproval(id: String, a: BleApprovalInfo) =
+        call<OwnerProofDto>(io.ktor.http.HttpMethod.Post, "/devices/$id/ble-approval", json.encodeToString(BleApprovalReq.serializer(), BleApprovalReq(a.devicePub, a.phonePub, a.nonce, a.reveal, a.robotProof)))
+    /** The HTTP status of the claim (200 = it is yours now, 409 = another account has her), or -1 when the server could not be reached. */
+    suspend fun claim(deviceId: String, code: String, name: String): Int = try {
+        raw(io.ktor.http.HttpMethod.Post, "/devices/claim", json.encodeToString(ClaimReq.serializer(), ClaimReq(deviceId, code, name, "S2")))?.status?.value ?: -1
+    } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; -1 }
+
+    // ── account: sign up, forgotten password, email check, delete ──
+    private fun saveSession(a: AuthResponse) {
+        store.put("access", a.accessToken); store.put("refresh", a.refreshToken)
+        store.put("name", a.user.fullName); store.put("email", a.user.email)
+    }
+
+    suspend fun register(fullName: String, email: String, password: String): Outcome<Unit> = try {
+        val res = client.post("$base/auth/register") { contentType(ContentType.Application.Json); setBody(RegisterReq(email.trim(), password, fullName.trim())) }
+        when {
+            res.status.isSuccess() -> { saveSession(res.body<AuthResponse>()); Outcome.Ok(Unit) }
+            res.status.value == 409 -> Outcome.Fail("That email already has an account. Sign in instead.")
+            res.status.value == 400 -> Outcome.Fail("Check your name, email and password (at least 8 characters).")
+            res.status.value == 429 -> Outcome.Fail("Too many tries. Wait a moment.")
+            else -> Outcome.Fail("The server said ${res.status.value}. Try again.")
+        }
+    } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; Outcome.Fail("Could not reach the server. Check your internet.") }
+
+    private suspend fun publicPost(path: String, body: String, bad: String): Outcome<Unit> = try {
+        val res = client.post("$base$path") { contentType(ContentType.Application.Json); setBody(body) }
+        when {
+            res.status.isSuccess() -> Outcome.Ok(Unit)
+            res.status.value == 400 -> Outcome.Fail(bad)
+            res.status.value == 429 -> Outcome.Fail("Too many tries. Wait a moment.")
+            else -> Outcome.Fail("The server said ${res.status.value}. Try again.")
+        }
+    } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; Outcome.Fail("Could not reach the server. Check your internet.") }
+
+    suspend fun forgotPassword(email: String) = publicPost("/auth/forgot-password", json.encodeToString(EmailReq.serializer(), EmailReq(email.trim())), "Check the email address.")
+    suspend fun resetPassword(email: String, code: String, newPassword: String) =
+        publicPost("/auth/reset-password", json.encodeToString(ResetReq.serializer(), ResetReq(email.trim(), code.trim(), newPassword)), "That code is wrong or has expired, or the password is too short.")
+
+    suspend fun sendVerification() = call<AlreadyDto>(io.ktor.http.HttpMethod.Post, "/auth/verify-email/send")
+    suspend fun confirmVerification(code: String) = callUnit(io.ktor.http.HttpMethod.Post, "/auth/verify-email/confirm", json.encodeToString(CodeReq.serializer(), CodeReq(code.trim())))
+
+    /** Deletes the account for good (the server wants the password). Signs out on success. */
+    suspend fun deleteAccount(password: String): Outcome<Unit> = try {
+        val res = raw(io.ktor.http.HttpMethod.Delete, "/auth/me", json.encodeToString(PasswordOnlyReq.serializer(), PasswordOnlyReq(password)))
+        when {
+            res == null -> Outcome.Fail("Signed out.", true)
+            res.status.isSuccess() -> { signOut(); Outcome.Ok(Unit) }
+            res.status.value in listOf(400, 401, 403) -> Outcome.Fail("That password is not right.")
+            else -> Outcome.Fail("The server said ${res.status.value}. Try again.")
+        }
+    } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; Outcome.Fail("Could not reach the server. Check your internet.") }
+
+    // ── Personalize MAYA: her own dialogue cards and default mood (owner only) ──
+    suspend fun personalization(id: String) = call<PersonalizationDto>(io.ktor.http.HttpMethod.Get, "/devices/$id/personalization")
+
+    private suspend inline fun <reified T> persWrite(method: io.ktor.http.HttpMethod, path: String, body: String? = null): Outcome<T> = try {
+        val res = raw(method, path, body)
+        when {
+            res == null -> Outcome.Fail("Signed out.", true)
+            res.status.isSuccess() -> Outcome.Ok(res.body<T>())
+            res.status.value == 400 -> Outcome.Fail("Maya is offline, or that was not accepted.")
+            res.status.value == 409 -> Outcome.Fail("That mood already has the most cards, or a send to Maya is already running.")
+            res.status.value == 403 || res.status.value == 401 -> Outcome.Fail("Only the owner can change this.")
+            res.status.value == 429 -> Outcome.Fail("Too fast. Wait a moment.")
+            else -> Outcome.Fail(whyFailed(res.status.value))
+        }
+    } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; Outcome.Fail("Could not reach the server. Check your internet.") }
+
+    suspend fun createCard(id: String, mood: String, text: String, image: String) =
+        persWrite<OwnerCardDto>(io.ktor.http.HttpMethod.Post, "/devices/$id/personalization/cards", json.encodeToString(CardReq.serializer(), CardReq(mood, text, image)))
+    suspend fun updateCard(id: String, cardId: String, mood: String, text: String, image: String) =
+        persWrite<OwnerCardDto>(io.ktor.http.HttpMethod.Put, "/devices/$id/personalization/cards/$cardId", json.encodeToString(CardReq.serializer(), CardReq(mood, text, image)))
+    suspend fun deleteCard(id: String, cardId: String): Outcome<Unit> = when (val r = persWrite<kotlinx.serialization.json.JsonElement>(io.ktor.http.HttpMethod.Delete, "/devices/$id/personalization/cards/$cardId")) {
+        is Outcome.Ok -> Outcome.Ok(Unit); is Outcome.Fail -> r
+    }
+    suspend fun setDefaultMood(id: String, mood: String) = persWrite<MoodResp>(io.ktor.http.HttpMethod.Put, "/devices/$id/personalization/mood", json.encodeToString(MoodReq.serializer(), MoodReq(mood)))
+    suspend fun syncCards(id: String, mood: String) = persWrite<SyncResp>(io.ktor.http.HttpMethod.Post, "/devices/$id/personalization/sync", json.encodeToString(SyncReq.serializer(), SyncReq(mood)))
+    /** Shows a card on Maya once, right now, without saving it (the same IMG command as the phone app). */
+    suspend fun tryCard(id: String, mood: String, image: String) = command(id, "IMG", """{"target":"DIALOGUE","category":"$mood","w":188,"h":120,"data":"$image"}""", "show a card")
+
+    // ── sharing a Maya with other people ──
+    suspend fun shares(id: String) = call<List<ShareDto>>(io.ktor.http.HttpMethod.Get, "/devices/$id/shares")
+    suspend fun unshare(id: String, userId: String) = callUnit(io.ktor.http.HttpMethod.Delete, "/devices/$id/shares/$userId")
+    suspend fun invite(id: String, email: String): Outcome<ShareDto> = try {
+        val res = raw(io.ktor.http.HttpMethod.Post, "/devices/$id/shares", json.encodeToString(EmailReq.serializer(), EmailReq(email.trim())))
+        when {
+            res == null -> Outcome.Fail("Signed out.", true)
+            res.status.isSuccess() -> Outcome.Ok(res.body<ShareDto>())
+            res.status.value == 404 -> Outcome.Fail("Nobody has a Maya account with that email yet.")
+            res.status.value == 409 -> Outcome.Fail("This Maya is already shared with them.")
+            res.status.value == 403 -> Outcome.Fail("Only the owner can share this Maya.")
+            res.status.value == 400 -> Outcome.Fail("Check the email address.")
+            else -> Outcome.Fail(whyFailed(res.status.value))
+        }
+    } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; Outcome.Fail("Could not reach the server. Check your internet.") }
 
     // ── profile and pictures ──
     suspend fun me() = call<MeDto>(io.ktor.http.HttpMethod.Get, "/auth/me")

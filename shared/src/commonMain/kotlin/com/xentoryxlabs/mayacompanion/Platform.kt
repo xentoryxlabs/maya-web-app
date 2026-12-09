@@ -46,6 +46,12 @@ expect fun formatLocal(iso: String): String
 /** Minutes since midnight, UTC, right now (to work out a partner's local time from their offset). */
 expect fun utcMinutesOfDay(): Int
 
+/** Today's date on this computer: year, month (1-12), day. */
+expect fun todayYmd(): Triple<Int, Int, Int>
+
+/** Saves a file the person asked for: a "Save as" window on the desktop, a download in the browser. False when they cancel. */
+expect suspend fun saveFile(suggestedName: String, mime: String, data: ByteArray): Boolean
+
 /** Lets the person choose a picture file and returns it ready to upload (square, small JPEG), or null if cancelled / not possible. */
 expect suspend fun pickImageForUpload(): ByteArray?
 

@@ -136,10 +136,10 @@ class Photos {
 
     fun setTf(key: String, tf: Tf) {
         places = places + (key to tf)
-        cacheWrite("pos_$key.txt", "${tf.zoom},${tf.fx},${tf.fy},${tf.rot}".encodeToByteArray())
+        cacheWrite("pos2_$key.txt", "${tf.zoom},${tf.fx},${tf.fy},${tf.rot}".encodeToByteArray())
     }
     private fun loadTf(key: String) {
-        val t = cacheRead("pos_$key.txt")?.decodeToString()?.split(",")?.mapNotNull { it.toFloatOrNull() } ?: return
+        val t = cacheRead("pos2_$key.txt")?.decodeToString()?.split(",")?.mapNotNull { it.toFloatOrNull() } ?: return
         if (t.size == 4) places = places + (key to Tf(t[0], t[1], t[2], t[3]))
     }
     private fun show(key: String, version: String, bytes: ByteArray): Boolean {
@@ -163,7 +163,7 @@ class Photos {
     }
     fun drop(key: String) {
         images = images - key; versions.remove(key); raw.remove(key); places = places - key
-        cacheWrite("photo_$key.jpg", null); cacheWrite("photo_$key.v", null); cacheWrite("pos_$key.txt", null)
+        cacheWrite("photo_$key.jpg", null); cacheWrite("photo_$key.v", null); cacheWrite("pos2_$key.txt", null)
     }
 }
 
@@ -251,6 +251,8 @@ object Ic {
     val Bars = line("bars", "M5 21V10M12 21V3M19 21v-7")
     val Bell = line("bell", "M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0")
     val Gear = line("gear", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z")
+    val Edit = line("edit", "M4 20h4L18.5 9.5a2.1 2.1 0 0 0-4-4L4 16v4zM13.5 6.5l4 4")
+    val Bluetooth = line("bluetooth", "M7 7l10 10-5 5V2l5 5L7 17")
     val Wifi = line("wifi", "M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 20h.01")
     val Plus = line("plus", "M12 5v14M5 12h14")
     val Refresh = line("refresh", "M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5")
@@ -368,7 +370,7 @@ fun AddPill(label: String = "Add", onClick: () -> Unit = {}) {
 
 /** The Cinematic banner: the edition's own colours, its word up the right edge, Maya cut off at the bottom. */
 @Composable
-fun Banner(d: DeviceDto, focusToday: Int, mood: String, height: Dp, onNext: (() -> Unit)?, onPhoto: (() -> Unit)? = null, modifier: Modifier = Modifier) {
+fun Banner(d: DeviceDto, focusToday: Int, mood: String, height: Dp, onNext: (() -> Unit)?, onPhoto: (() -> Unit)? = null, modifier: Modifier = Modifier, onRename: (() -> Unit)? = null) {
     val e = editionOf(d.edition)
     val font = e.displayFont()
     val photoStore = LocalPhotos.current
@@ -396,6 +398,7 @@ fun Banner(d: DeviceDto, focusToday: Int, mood: String, height: Dp, onNext: (() 
             Column { T(mins(focusToday), 20.sp, FontWeight.Bold, fg); T("Focus today", 11.5.sp, color = fg.copy(alpha = .75f)) }
             Column { T(mood, 20.sp, FontWeight.Bold, fg); T("Mood", 11.5.sp, color = fg.copy(alpha = .75f)) }
         }
+        if (onRename != null) Box(Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 64.dp).size(40.dp).clip(CircleShape).background(Color.White).clickable(onClick = onRename), contentAlignment = Alignment.Center) { Icon(Ic.Edit, 18.dp, Color(0xFF0E0F10)) }
         Box(Modifier.align(Alignment.TopEnd).padding(16.dp).size(40.dp).clip(CircleShape).background(Color.White).let { if (onPhoto != null) it.clickable(onClick = onPhoto) else it }, contentAlignment = Alignment.Center) { Icon(Ic.Camera, 18.dp, Color(0xFF0E0F10)) }
         if (onNext != null) Box(
             Modifier.align(Alignment.BottomEnd).padding(16.dp).size(46.dp).clip(CircleShape).background(fg).clickable(onClick = onNext), contentAlignment = Alignment.Center,

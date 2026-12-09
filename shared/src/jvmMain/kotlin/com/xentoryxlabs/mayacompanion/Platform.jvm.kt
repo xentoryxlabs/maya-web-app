@@ -28,6 +28,18 @@ actual suspend fun platformLocation(): Pair<Double, Double>? = kotlinx.coroutine
     }.getOrNull()
 }
 
+actual fun todayYmd(): Triple<Int, Int, Int> = java.time.LocalDate.now().let { Triple(it.year, it.monthValue, it.dayOfMonth) }
+
+actual suspend fun saveFile(suggestedName: String, mime: String, data: ByteArray): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    var file: java.io.File? = null
+    javax.swing.SwingUtilities.invokeAndWait {
+        val chooser = javax.swing.JFileChooser().apply { dialogTitle = "Save as"; selectedFile = java.io.File(suggestedName) }
+        if (chooser.showSaveDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) file = chooser.selectedFile
+    }
+    val f = file ?: return@withContext false
+    runCatching { f.writeBytes(data) }.isSuccess
+}
+
 actual fun clockNow(): Triple<Int, Int, Int> = java.time.LocalTime.now().let { Triple(it.hour, it.minute, it.second) }
 
 actual fun formatLocal(iso: String): String = runCatching {
@@ -113,10 +125,13 @@ actual fun renderCrop(src: ByteArray, aspect: Float, zoom: Float, fx: Float, fy:
     val turned = (((Math.round(rotationDeg / 90f) % 2) + 2) % 2) == 1
     val iw = if (turned) img.height else img.width
     val ih = if (turned) img.width else img.height
-    val b = maxOf(outW.toDouble() / iw, outH.toDouble() / ih) * zoom
-    g.translate(outW / 2.0 + fx * outW, outH / 2.0 + fy * outH)
+    val sc = maxOf(outW.toDouble() / iw, outH.toDouble() / ih) * zoom
+    fun clampC(c: Double, vis: Double) = if (vis >= 1.0) 0.5 else c.coerceIn(vis / 2, 1 - vis / 2)
+    val cu = clampC(fx.toDouble(), outW / (sc * iw)); val cv = clampC(fy.toDouble(), outH / (sc * ih))
+    g.translate(outW / 2.0, outH / 2.0)
+    g.scale(sc, sc)
+    g.translate(-(cu - 0.5) * iw, -(cv - 0.5) * ih)
     g.rotate(Math.toRadians(rotationDeg.toDouble()))
-    g.scale(b, b)
     g.translate(-img.width / 2.0, -img.height / 2.0)
     g.drawImage(img, 0, 0, null); g.dispose()
     encodeJpeg(out, 0.86f)
@@ -130,3 +145,5 @@ actual fun cacheRead(name: String): ByteArray? = runCatching { cacheFile(name).t
 actual fun cacheWrite(name: String, data: ByteArray?) {
     runCatching { val f = cacheFile(name); if (data == null) f.delete() else f.writeBytes(data) }
 }
+
+actual fun openUrl(url: String) { runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(url)) } }
