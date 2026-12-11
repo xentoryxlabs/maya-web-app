@@ -479,7 +479,7 @@ fun SettingsScreen(model: Model, web: Boolean, wide: Boolean = true) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     T("Maya for ${if (web) "the web" else "desktop"}", 15.sp, FontWeight.Bold)
-                    T("Version 1.0.0", 12.5.sp, color = Pal.Dim)
+                    T("Version 1.0.1", 12.5.sp, color = Pal.Dim)
                 }
                 Btn("Sign out", { model.signOut() }, dark = false, icon = Ic.Out)
             }
@@ -523,7 +523,7 @@ fun UpdateScreen(model: Model) {
             Badge(Ic.Usb, dark = true, size = 52.dp)
             Column {
                 T("Update your Maya", 18.sp, FontWeight.Bold, Pal.OnLime)
-                T("Firmware 1.0.0 · over the USB-C cable · your Wi-Fi and pairing stay as they are", 13.sp, color = Pal.OnLime.copy(alpha = .7f))
+                T("Firmware 1.0.1 · over the USB-C cable · your Wi-Fi and pairing stay as they are", 13.sp, color = Pal.OnLime.copy(alpha = .7f))
             }
         }
         T("Plug your Maya into this computer with its USB-C cable, then choose it below. Don't unplug until it says done.", 13.5.sp, color = Pal.OnLime.copy(alpha = .8f), modifier = Modifier.padding(top = 16.dp), lineHeight = 19.sp)
@@ -572,7 +572,7 @@ fun UpdateScreen(model: Model) {
         is FlashEvent.Done -> Card(Modifier.fillMaxWidth(), Pal.Mint) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Badge(Ic.Check, size = 48.dp)
-                Column { T("Done. Maya is restarting.", 16.sp, FontWeight.Bold); T("${r.deviceId} now runs firmware 1.0.0. Her Wi-Fi and pairing were not touched.", 13.sp, color = Pal.Dim) }
+                Column { T("Done. Maya is restarting.", 16.sp, FontWeight.Bold); T("${r.deviceId} now runs firmware 1.0.1. Her Wi-Fi and pairing were not touched.", 13.sp, color = Pal.Dim) }
             }
         }
         is FlashEvent.Failed -> Card(Modifier.fillMaxWidth(), Pal.Blush) { T("The update did not finish", 16.sp, FontWeight.Bold); T(r.message, 13.5.sp, color = Pal.Dim, modifier = Modifier.padding(top = 6.dp), lineHeight = 19.sp) }

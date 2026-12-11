@@ -20,13 +20,13 @@ import java.security.MessageDigest
  *    unit's factory secret, Wi-Fi and pairing, and must survive an update.
  * Keep PARTS in step with website/src/lib/firmware-release.ts.
  */
-private const val FW_VERSION = "1.0.0"
+private const val FW_VERSION = "1.0.1"
 private class Part(val name: String, val address: Int, val sha256: String)
 private val PARTS = listOf(
     Part("bootloader.bin", 0x0, "41c3e57e9942de98fddff1a8a0a2e72bc72b25c36e354e7b8130d116662d6451"),
     Part("partitions.bin", 0x8000, "aa253805fe4f12d3db01ef5828e83c8121ce463ef4ec7d9ed3b589e0a236bb45"),
     Part("boot_app0.bin", 0xe000, "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0"),
-    Part("firmware.bin", 0x10000, "a662e1f0647d783b78d4259207398658ae4fd26725dc6e53dfff30d45ca8ec6e"),
+    Part("firmware.bin", 0x10000, "82e52116c630138b4ffe86c45988ebe75401fe1db9b19974f6c6c524fdca6e9d"),
 )
 
 private class FlashError(message: String) : Exception(message)

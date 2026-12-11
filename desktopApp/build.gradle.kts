@@ -30,7 +30,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Dmg, TargetFormat.Deb)
             packageName = "Maya"
-            packageVersion = "1.0.0"
+            packageVersion = "1.0.1"
             description = "Maya for desktop: your Maya, update and control"
             vendor = "Xentoryx Labs"
             modules("java.desktop", "java.prefs", "java.logging", "java.naming", "java.net.http", "jdk.unsupported", "jdk.crypto.ec", "java.management", "java.instrument", "java.scripting", "jdk.jsobject", "jdk.xml.dom", "jdk.unsupported.desktop")
